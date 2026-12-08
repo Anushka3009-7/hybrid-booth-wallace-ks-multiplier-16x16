@@ -1,0 +1,30 @@
+module tb_hybrid_mult16;
+  reg  signed [15:0] x, y;
+  wire signed [31:0] p;
+  integer i, errors = 0, tests = 0;
+  hybrid_mult16 dut(x, y, p);
+
+  task check;
+    begin
+      #1; tests = tests + 1;
+      if (p !== x * y) begin
+        errors = errors + 1;
+        if (errors < 10) $display("FAIL: %0d * %0d = %0d (expected %0d)", x, y, p, x*y);
+      end
+    end
+  endtask
+
+  initial begin
+    // corner cases
+    x=0; y=0; check;  x=1; y=1; check;  x=-1; y=-1; check;
+    x=16'h7FFF; y=16'h7FFF; check;  x=16'h8000; y=16'h8000; check;
+    x=16'h8000; y=16'h7FFF; check;  x=16'h7FFF; y=16'h8000; check;
+    x=16'h7FFF; y=16'h1012; check;
+    // random
+    for (i = 0; i < 200000; i = i + 1) begin
+      x = $random; y = $random; check;
+    end
+    $display("Tests: %0d  Errors: %0d  -> %s", tests, errors, errors==0 ? "PASS" : "FAIL");
+    $finish;
+  end
+endmodule

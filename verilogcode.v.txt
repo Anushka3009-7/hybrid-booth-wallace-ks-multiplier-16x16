@@ -1,0 +1,79 @@
+module csa32(input [31:0] a,b,c, output [31:0] s, co);
+  assign s  = a ^ b ^ c;
+  assign co = ((a & b) | (a & c) | (b & c)) << 1;
+endmodule
+
+module ks_adder32(input [31:0] a,b, output [31:0] sum);
+  wire [31:0] g [0:5], p [0:5];
+  assign g[0] = a & b;
+  assign p[0] = a ^ b;
+  genvar l, i;
+  generate
+    for (l = 0; l < 5; l = l + 1) begin : lvl
+      for (i = 0; i < 32; i = i + 1) begin : bit
+        if (i >= (1<<l)) begin
+          assign g[l+1][i] = g[l][i] | (p[l][i] & g[l][i-(1<<l)]);
+          assign p[l+1][i] = p[l][i] & p[l][i-(1<<l)];
+        end else begin
+          assign g[l+1][i] = g[l][i];
+          assign p[l+1][i] = p[l][i];
+        end
+      end
+    end
+  endgenerate
+  assign sum = p[0] ^ {g[5][30:0], 1'b0};
+endmodule
+
+module hybrid_mult16(input signed [15:0] x, y, output signed [31:0] prod);
+  // ---- Stage 1: Booth radix-2 recoding ----
+  wire [16:0] yy = {y, 1'b0};
+  wire [31:0] xe = {{16{x[15]}}, x};
+  wire [31:0] r [0:16];
+  wire [31:0] corr;
+  genvar i;
+  generate
+    for (i = 0; i < 16; i = i + 1) begin : pp
+      wire pos = ~yy[i+1] &  yy[i];      // 01 -> +X
+      wire neg =  yy[i+1] & ~yy[i];      // 10 -> -X
+      wire [31:0] v = pos ? xe : (neg ? ~xe : 32'd0);
+      assign r[i]    = v << i;
+      assign corr[i] = neg;              // +1 for two's complement
+    end
+  endgenerate
+  assign corr[31:16] = 16'd0;
+  assign r[16] = corr;
+
+  // ---- Stage 2: Wallace tree ----
+  // L1: 17 -> 12
+  wire [31:0] a0s,a0c,a1s,a1c,a2s,a2c,a3s,a3c,a4s,a4c;
+  csa32 c00(r[0], r[1], r[2],  a0s,a0c);
+  csa32 c01(r[3], r[4], r[5],  a1s,a1c);
+  csa32 c02(r[6], r[7], r[8],  a2s,a2c);
+  csa32 c03(r[9], r[10],r[11], a3s,a3c);
+  csa32 c04(r[12],r[13],r[14], a4s,a4c);
+  // rows: a0s a0c a1s a1c a2s a2c a3s a3c a4s a4c r15 r16
+  // L2: 12 -> 8
+  wire [31:0] b0s,b0c,b1s,b1c,b2s,b2c,b3s,b3c;
+  csa32 c10(a0s,a0c,a1s, b0s,b0c);
+  csa32 c11(a1c,a2s,a2c, b1s,b1c);
+  csa32 c12(a3s,a3c,a4s, b2s,b2c);
+  csa32 c13(a4c,r[15],r[16], b3s,b3c);
+  // L3: 8 -> 6
+  wire [31:0] d0s,d0c,d1s,d1c;
+  csa32 c20(b0s,b0c,b1s, d0s,d0c);
+  csa32 c21(b1c,b2s,b2c, d1s,d1c);
+  // rows: d0s d0c d1s d1c b3s b3c
+  // L4: 6 -> 4
+  wire [31:0] e0s,e0c,e1s,e1c;
+  csa32 c30(d0s,d0c,d1s, e0s,e0c);
+  csa32 c31(d1c,b3s,b3c, e1s,e1c);
+  // L5: 4 -> 3
+  wire [31:0] f0s,f0c;
+  csa32 c40(e0s,e0c,e1s, f0s,f0c);
+  // L6: 3 -> 2
+  wire [31:0] g0s,g0c;
+  csa32 c50(f0s,f0c,e1c, g0s,g0c);
+
+  // ---- Stage 3: final adder ----
+  ks_adder32 fa(g0s, g0c, prod);
+endmodule
